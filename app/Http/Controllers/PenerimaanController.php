@@ -9,7 +9,7 @@ class PenerimaanController extends Controller
 {
     public function index()
     {
-        // Ambil seluruh data penerimaan beserta username
+        // Menampilkan data penerimaan melalui VIEW v_user.
         $penerimaan = DB::select("
             SELECT
                 pr.idpenerimaan,
@@ -17,11 +17,11 @@ class PenerimaanController extends Controller
                 pr.idpengadaan,
                 u.username
             FROM penerimaan AS pr
-            JOIN user AS u ON u.iduser = pr.iduser
+            JOIN v_user AS u ON u.id_user = pr.iduser
             ORDER BY pr.idpenerimaan DESC
         ");
 
-        // Ambil pengadaan yang masih memiliki sisa barang belum diterima
+        // Mengambil pengadaan yang masih memiliki sisa barang.
         $pengadaan = DB::select("
             SELECT
                 p.idpengadaan,
@@ -29,7 +29,7 @@ class PenerimaanController extends Controller
                 v.nama_vendor,
                 p.status
             FROM pengadaan AS p
-            JOIN vendor AS v ON v.idvendor = p.vendor_idvendor
+            JOIN v_vendor AS v ON v.id_vendor = p.vendor_idvendor
             WHERE EXISTS (
                 SELECT 1
                 FROM detail_pengadaan AS dp
@@ -59,14 +59,14 @@ class PenerimaanController extends Controller
     {
         $idpengadaan = $request->query('idpengadaan');
 
-        // Ambil daftar pengadaan yang masih memiliki sisa barang
+        // Mengambil daftar pengadaan yang masih memiliki sisa barang.
         $pengadaanList = DB::select("
             SELECT
                 p.idpengadaan,
                 p.timestamp,
                 v.nama_vendor
             FROM pengadaan AS p
-            JOIN vendor AS v ON v.idvendor = p.vendor_idvendor
+            JOIN v_vendor AS v ON v.id_vendor = p.vendor_idvendor
             WHERE EXISTS (
                 SELECT 1
                 FROM detail_pengadaan AS dp
@@ -88,22 +88,22 @@ class PenerimaanController extends Controller
 
         if ($idpengadaan) {
 
-            // Ambil data pengadaan yang dipilih
+            // Mengambil pengadaan yang dipilih.
             $selectedPengadaan = DB::selectOne("
                 SELECT
                     p.*,
                     v.nama_vendor
                 FROM pengadaan AS p
-                JOIN vendor AS v ON v.idvendor = p.vendor_idvendor
+                JOIN v_vendor AS v ON v.id_vendor = p.vendor_idvendor
                 WHERE p.idpengadaan = ?
             ", [$idpengadaan]);
 
-            // Ambil detail barang dari pengadaan
+            // Mengambil detail barang melalui VIEW v_barang dan v_satuan.
             $items = collect(DB::select("
                 SELECT
                     dp.iddetail_pengadaan,
                     dp.idbarang,
-                    b.nama AS nama_barang,
+                    b.nama_barang,
                     s.nama_satuan,
                     dp.harga_satuan,
                     dp.jumlah AS jumlah_pesan,
@@ -116,8 +116,10 @@ class PenerimaanController extends Controller
                           AND dpr.barang_idbarang = dp.idbarang
                     ), 0) AS sudah_diterima
                 FROM detail_pengadaan AS dp
-                JOIN barang AS b ON b.idbarang = dp.idbarang
-                LEFT JOIN satuan AS s ON s.idsatuan = b.idsatuan
+                JOIN v_barang AS b
+                    ON b.id_barang = dp.idbarang
+                LEFT JOIN v_satuan AS s
+                    ON s.nama_satuan = b.nama_satuan
                 WHERE dp.idpengadaan = ?
             ", [$idpengadaan]))->map(function ($row) {
                 $row->sisa = max(
@@ -150,7 +152,7 @@ class PenerimaanController extends Controller
 
         try {
 
-            // Membuat ID penerimaan baru
+            // Membuat ID penerimaan baru.
             $lastId = DB::selectOne("
                 SELECT COALESCE(MAX(idpenerimaan), 0) AS id_terakhir
                 FROM penerimaan
@@ -162,7 +164,7 @@ class PenerimaanController extends Controller
                 $newId = 7001;
             }
 
-            // Membuat ID detail penerimaan baru
+            // Membuat ID detail penerimaan baru.
             $lastDetailId = DB::selectOne("
                 SELECT COALESCE(MAX(iddetail_penerimaan), 0) AS id_terakhir
                 FROM detail_penerimaan
@@ -176,7 +178,7 @@ class PenerimaanController extends Controller
 
             $validItems = [];
 
-            // Validasi setiap barang yang akan diterima
+            // Validasi setiap barang yang akan diterima.
             foreach ($request->items as $item) {
 
                 $idbarang = (int) ($item['idbarang'] ?? 0);
@@ -186,7 +188,7 @@ class PenerimaanController extends Controller
                     continue;
                 }
 
-                // Ambil detail barang dari pengadaan
+                // Mengambil detail barang dari pengadaan.
                 $detailPesan = DB::selectOne("
                     SELECT jumlah, harga_satuan
                     FROM detail_pengadaan
@@ -198,7 +200,7 @@ class PenerimaanController extends Controller
                     continue;
                 }
 
-                // Hitung jumlah barang yang sudah diterima
+                // Menghitung jumlah barang yang sudah diterima.
                 $hasilTerima = DB::selectOne("
                     SELECT COALESCE(SUM(dpr.jumlah_terima), 0) AS total_diterima
                     FROM detail_penerimaan AS dpr
@@ -210,7 +212,7 @@ class PenerimaanController extends Controller
 
                 $sudahDiterima = (int) $hasilTerima->total_diterima;
 
-                // Hitung sisa barang yang belum diterima
+                // Menghitung sisa barang yang belum diterima.
                 $sisa = (int) $detailPesan->jumlah - $sudahDiterima;
 
                 if ($qtyTerima > $sisa) {
@@ -222,7 +224,6 @@ class PenerimaanController extends Controller
                     );
                 }
 
-                // Simpan barang yang lolos validasi ke array
                 $validItems[] = [
                     'idbarang' => $idbarang,
                     'jumlah_terima' => $qtyTerima,
@@ -240,7 +241,7 @@ class PenerimaanController extends Controller
                 );
             }
 
-            // Simpan data utama penerimaan
+            // Menyimpan data utama penerimaan.
             DB::insert("
                 INSERT INTO penerimaan
                     (idpenerimaan, created_at, status, idpengadaan, iduser)
@@ -253,7 +254,7 @@ class PenerimaanController extends Controller
                 $iduser,
             ]);
 
-            // Simpan setiap detail barang yang diterima
+            // Menyimpan setiap detail barang yang diterima.
             foreach ($validItems as $v) {
 
                 DB::insert("
@@ -276,11 +277,10 @@ class PenerimaanController extends Controller
                     $v['sub_total_terima'],
                 ]);
 
-                // INSERT di atas otomatis memicu trigger
-                // after_detail_penerimaan_insert
+                // INSERT otomatis memicu trigger after_detail_penerimaan_insert.
             }
 
-            // Periksa apakah seluruh barang pengadaan sudah diterima
+            // Memeriksa apakah seluruh barang pengadaan sudah diterima.
             $cekBelumLengkap = DB::selectOne("
                 SELECT EXISTS (
                     SELECT 1
@@ -299,7 +299,7 @@ class PenerimaanController extends Controller
 
             $belumLengkap = (bool) $cekBelumLengkap->belum_lengkap;
 
-            // Perbarui status pengadaan
+            // Memperbarui status pengadaan.
             DB::update("
                 UPDATE pengadaan
                 SET status = ?
@@ -330,31 +330,33 @@ class PenerimaanController extends Controller
 
     public function show($id)
     {
-        // Ambil data utama penerimaan
+        // Mengambil data penerimaan melalui VIEW v_user.
         $penerimaan = DB::selectOne("
             SELECT
                 pr.*,
                 u.username
             FROM penerimaan AS pr
-            JOIN user AS u ON u.iduser = pr.iduser
+            JOIN v_user AS u ON u.id_user = pr.iduser
             WHERE pr.idpenerimaan = ?
         ", [$id]);
 
         abort_if(!$penerimaan, 404);
 
-        // Ambil detail barang yang diterima
+        // Mengambil detail barang melalui VIEW v_barang dan v_satuan.
         $detail = DB::select("
             SELECT
                 dpr.iddetail_penerimaan,
-                b.idbarang,
-                b.nama AS nama_barang,
+                b.id_barang AS idbarang,
+                b.nama_barang,
                 s.nama_satuan,
                 dpr.jumlah_terima,
                 dpr.harga_satuan_terima,
                 dpr.sub_total_terima
             FROM detail_penerimaan AS dpr
-            JOIN barang AS b ON b.idbarang = dpr.barang_idbarang
-            LEFT JOIN satuan AS s ON s.idsatuan = b.idsatuan
+            JOIN v_barang AS b
+                ON b.id_barang = dpr.barang_idbarang
+            LEFT JOIN v_satuan AS s
+                ON s.nama_satuan = b.nama_satuan
             WHERE dpr.idpenerimaan = ?
         ", [$id]);
 

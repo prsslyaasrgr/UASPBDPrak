@@ -7,35 +7,45 @@ use Illuminate\Support\Facades\DB;
 
 class PengadaanController extends Controller
 {
-    // Menampilkan daftar pengadaan
+    // Menampilkan daftar pengadaan.
     public function index()
     {
         $pengadaan = DB::select(
-            "SELECT p.idpengadaan, p.`timestamp` AS waktu,
-                    v.nama_vendor, u.username,
-                    p.subtotal_nilai, p.ppn, p.total_nilai
+            "SELECT
+                p.idpengadaan,
+                p.`timestamp` AS waktu,
+                v.nama_vendor,
+                u.username,
+                p.subtotal_nilai,
+                p.ppn,
+                p.total_nilai
              FROM pengadaan p
-             JOIN vendor v ON v.idvendor = p.vendor_idvendor
-             JOIN `user` u ON u.iduser = p.user_iduser
+             JOIN v_vendor v
+                ON v.id_vendor = p.vendor_idvendor
+             JOIN v_user u
+                ON u.id_user = p.user_iduser
              ORDER BY p.idpengadaan DESC"
         );
 
         return view('pengadaan.index', compact('pengadaan'));
     }
 
-    // Menampilkan form tambah pengadaan
+    // Menampilkan form tambah pengadaan.
     public function create()
     {
         $vendor = DB::select(
-            "SELECT id_vendor AS idvendor, nama_vendor
+            "SELECT
+                id_vendor AS idvendor,
+                nama_vendor
              FROM v_vendor
              WHERE status_vendor = '1'"
         );
 
         $barang = DB::select(
-            "SELECT id_barang AS idbarang,
-                    nama_barang,
-                    harga_barang AS harga
+            "SELECT
+                id_barang AS idbarang,
+                nama_barang,
+                harga_barang AS harga
              FROM v_barang
              WHERE status_barang = 1
              ORDER BY nama_barang"
@@ -44,7 +54,7 @@ class PengadaanController extends Controller
         return view('pengadaan.create', compact('vendor', 'barang'));
     }
 
-    // Menyimpan pengadaan dan detail barang
+    // Menyimpan pengadaan dan detail barang.
     public function store(Request $request)
     {
         $request->validate([
@@ -53,9 +63,11 @@ class PengadaanController extends Controller
 
         $items = $request->input('items', []);
 
-        // Ambil harga resmi dari database agar tidak bisa diubah dari browser
+        // Mengambil harga resmi barang melalui VIEW v_barang.
         $hargaDb = collect(DB::select(
-            "SELECT id_barang AS idbarang, harga_barang AS harga
+            "SELECT
+                id_barang AS idbarang,
+                harga_barang AS harga
              FROM v_barang
              WHERE status_barang = 1"
         ))->pluck('harga', 'idbarang');
@@ -88,7 +100,13 @@ class PengadaanController extends Controller
         $ppn = round($subtotal * 0.11);
         $total = $subtotal + $ppn;
 
-        DB::transaction(function () use ($request, $validItems, $subtotal, $ppn, $total) {
+        DB::transaction(function () use (
+            $request,
+            $validItems,
+            $subtotal,
+            $ppn,
+            $total
+        ) {
             $idpengadaan = DB::selectOne(
                 "SELECT COALESCE(MAX(idpengadaan), 5000) + 1 AS id
                  FROM pengadaan"
@@ -96,8 +114,8 @@ class PengadaanController extends Controller
 
             DB::insert(
                 "INSERT INTO pengadaan
-                    (idpengadaan, `timestamp`, user_iduser, status, vendor_idvendor,
-                     subtotal_nilai, ppn, total_nilai)
+                    (idpengadaan, `timestamp`, user_iduser, status,
+                     vendor_idvendor, subtotal_nilai, ppn, total_nilai)
                  VALUES (?, NOW(), ?, '1', ?, ?, ?, ?)",
                 [
                     $idpengadaan,
@@ -119,7 +137,8 @@ class PengadaanController extends Controller
 
                 DB::insert(
                     "INSERT INTO detail_pengadaan
-                        (iddetail_pengadaan, harga_satuan, jumlah, subtotal, idbarang, idpengadaan)
+                        (iddetail_pengadaan, harga_satuan, jumlah,
+                         subtotal, idbarang, idpengadaan)
                      VALUES (?, ?, ?, ?, ?, ?)",
                     [
                         $iddetail,
@@ -137,22 +156,30 @@ class PengadaanController extends Controller
             ->with('ok', 'Pengadaan berhasil disimpan');
     }
 
-    // Menampilkan detail pengadaan
+    // Menampilkan detail pengadaan.
     public function show($id)
     {
         $pengadaan = DB::selectOne(
-            "SELECT p.*, v.nama_vendor, u.username
+            "SELECT
+                p.*,
+                v.nama_vendor,
+                u.username
              FROM pengadaan p
-             JOIN vendor v ON v.idvendor = p.vendor_idvendor
-             JOIN `user` u ON u.iduser = p.user_iduser
+             JOIN v_vendor v
+                ON v.id_vendor = p.vendor_idvendor
+             JOIN v_user u
+                ON u.id_user = p.user_iduser
              WHERE p.idpengadaan = ?",
             [$id]
         );
 
         $detail = DB::select(
-            "SELECT dp.*, b.nama AS nama_barang
+            "SELECT
+                dp.*,
+                b.nama_barang
              FROM detail_pengadaan dp
-             JOIN barang b ON b.idbarang = dp.idbarang
+             JOIN v_barang b
+                ON b.id_barang = dp.idbarang
              WHERE dp.idpengadaan = ?",
             [$id]
         );

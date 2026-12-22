@@ -8,57 +8,70 @@ use Illuminate\Support\Facades\DB;
 class ReturController extends Controller
 {
     /**
-     * Menghitung kuota maksimal retur per iddetail_penerimaan berdasarkan
-     * sisa penerimaan yang belum diretur dan stok barang yang belum terjual (FIFO).
+     * Menghitung kuota maksimal retur berdasarkan sisa penerimaan
+     * dan stok barang yang belum terjual (FIFO).
      */
     private function hitungKuotaRetur(): array
     {
-        // Ambil stok terbaru per barang dari kartu_stok
+        // Mengambil stok terbaru setiap barang.
         $stokRows = DB::select(
-            "SELECT b.idbarang,
-                    COALESCE((
-                        SELECT ks.stok
-                        FROM kartu_stok ks
-                        WHERE ks.idbarang = b.idbarang
-                        ORDER BY ks.idkartu_stok DESC
-                        LIMIT 1
-                    ), 0) AS stok
-             FROM barang b"
+            "SELECT
+                b.id_barang AS idbarang,
+                COALESCE((
+                    SELECT ks.stok
+                    FROM kartu_stok ks
+                    WHERE ks.idbarang = b.id_barang
+                    ORDER BY ks.idkartu_stok DESC
+                    LIMIT 1
+                ), 0) AS stok
+             FROM v_barang b"
         );
 
         $stokTersedia = [];
+
         foreach ($stokRows as $s) {
             $stokTersedia[(int) $s->idbarang] = max(0, (int) $s->stok);
         }
 
-        // Urutkan dari penerimaan terbaru ke terlama agar sisa stok gudang
-        // hanya melekat pada batch penerimaan yang belum terjual
+        // Mengurutkan penerimaan dari terbaru ke terlama.
         $detailRows = DB::select(
-            "SELECT dpr.iddetail_penerimaan,
-                    dpr.barang_idbarang AS idbarang,
-                    dpr.jumlah_terima,
-                    COALESCE((
-                        SELECT SUM(dr.jumlah)
-                        FROM detail_retur dr
-                        WHERE dr.iddetail_penerimaan = dpr.iddetail_penerimaan
-                    ), 0) AS sudah_diretur
+            "SELECT
+                dpr.iddetail_penerimaan,
+                dpr.barang_idbarang AS idbarang,
+                dpr.jumlah_terima,
+                COALESCE((
+                    SELECT SUM(dr.jumlah)
+                    FROM detail_retur dr
+                    WHERE dr.iddetail_penerimaan = dpr.iddetail_penerimaan
+                ), 0) AS sudah_diretur
              FROM detail_penerimaan dpr
-             JOIN penerimaan pr ON pr.idpenerimaan = dpr.idpenerimaan
-             ORDER BY pr.idpenerimaan DESC, dpr.iddetail_penerimaan DESC"
+             JOIN penerimaan pr
+                ON pr.idpenerimaan = dpr.idpenerimaan
+             ORDER BY pr.idpenerimaan DESC,
+                      dpr.iddetail_penerimaan DESC"
         );
 
         $kuota = [];
+
         foreach ($detailRows as $row) {
             $idDetail = (int) $row->iddetail_penerimaan;
             $idBarang = (int) $row->idbarang;
-            $sisaTerima = max(0, (int) $row->jumlah_terima - (int) $row->sudah_diretur);
+
+            $sisaTerima = max(
+                0,
+                (int) $row->jumlah_terima - (int) $row->sudah_diretur
+            );
+
             $sisaStokBarang = $stokTersedia[$idBarang] ?? 0;
 
             $bisaRetur = min($sisaTerima, $sisaStokBarang);
             $kuota[$idDetail] = $bisaRetur;
 
-            // Kurangi alokasi stok untuk batch penerimaan yang lebih lama
-            $stokTersedia[$idBarang] = max(0, $sisaStokBarang - $bisaRetur);
+            // Mengurangi alokasi stok untuk batch penerimaan yang lebih lama.
+            $stokTersedia[$idBarang] = max(
+                0,
+                $sisaStokBarang - $bisaRetur
+            );
         }
 
         return $kuota;
@@ -66,10 +79,15 @@ class ReturController extends Controller
 
     public function index()
     {
+        // Mengambil data retur dan username melalui VIEW v_user.
         $retur = DB::select(
-            "SELECT r.idretur, r.created_at, r.idpenerimaan, u.username
+            "SELECT
+                r.idretur,
+                r.created_at,
+                r.idpenerimaan,
+                u.username
              FROM retur r
-             JOIN `user` u ON u.iduser = r.iduser
+             JOIN v_user u ON u.id_user = r.iduser
              ORDER BY r.idretur DESC"
         );
 
@@ -84,16 +102,26 @@ class ReturController extends Controller
         $idpenerimaan = $request->query('idpenerimaan');
         $kuota = $this->hitungKuotaRetur();
 
-        // Kumpulkan iddetail_penerimaan yang masih memiliki kuota retur > 0
-        $validDetailIds = array_keys(array_filter($kuota, fn ($qty) => $qty > 0));
+        // Mengumpulkan detail penerimaan yang masih memiliki kuota retur.
+        $validDetailIds = array_keys(
+            array_filter($kuota, fn ($qty) => $qty > 0)
+        );
 
         $penerimaan = [];
+
         if (!empty($validDetailIds)) {
-            $placeholders = implode(',', array_fill(0, count($validDetailIds), '?'));
+            $placeholders = implode(
+                ',',
+                array_fill(0, count($validDetailIds), '?')
+            );
+
             $penerimaan = DB::select(
-                "SELECT DISTINCT pr.idpenerimaan, pr.created_at
+                "SELECT DISTINCT
+                    pr.idpenerimaan,
+                    pr.created_at
                  FROM penerimaan pr
-                 JOIN detail_penerimaan dpr ON dpr.idpenerimaan = pr.idpenerimaan
+                 JOIN detail_penerimaan dpr
+                    ON dpr.idpenerimaan = pr.idpenerimaan
                  WHERE dpr.iddetail_penerimaan IN ({$placeholders})
                  ORDER BY pr.idpenerimaan DESC",
                 $validDetailIds
@@ -101,21 +129,26 @@ class ReturController extends Controller
         }
 
         $detail = [];
+
         if ($idpenerimaan) {
+            // Mengambil detail barang melalui VIEW v_barang dan v_satuan.
             $rows = DB::select(
-                "SELECT dpr.iddetail_penerimaan,
-                        dpr.barang_idbarang AS idbarang,
-                        b.nama AS nama_barang,
-                        s.nama_satuan,
-                        dpr.jumlah_terima,
-                        COALESCE((
-                            SELECT SUM(dr.jumlah)
-                            FROM detail_retur dr
-                            WHERE dr.iddetail_penerimaan = dpr.iddetail_penerimaan
-                        ), 0) AS sudah_diretur
+                "SELECT
+                    dpr.iddetail_penerimaan,
+                    dpr.barang_idbarang AS idbarang,
+                    b.nama_barang,
+                    s.nama_satuan,
+                    dpr.jumlah_terima,
+                    COALESCE((
+                        SELECT SUM(dr.jumlah)
+                        FROM detail_retur dr
+                        WHERE dr.iddetail_penerimaan = dpr.iddetail_penerimaan
+                    ), 0) AS sudah_diretur
                  FROM detail_penerimaan dpr
-                 JOIN barang b ON b.idbarang = dpr.barang_idbarang
-                 LEFT JOIN satuan s ON s.idsatuan = b.idsatuan
+                 JOIN v_barang b
+                    ON b.id_barang = dpr.barang_idbarang
+                 LEFT JOIN v_satuan s
+                    ON s.id_satuan = b.id_satuan
                  WHERE dpr.idpenerimaan = ?",
                 [$idpenerimaan]
             );
@@ -123,7 +156,7 @@ class ReturController extends Controller
             foreach ($rows as $row) {
                 $maksRetur = $kuota[(int) $row->iddetail_penerimaan] ?? 0;
 
-                // Hanya tampilkan barang yang masih ada stok belum terjual & belum diretur
+                // Hanya menampilkan barang yang masih memiliki kuota retur.
                 if ($maksRetur > 0) {
                     $row->maks_retur = $maksRetur;
                     $detail[] = $row;
@@ -131,7 +164,11 @@ class ReturController extends Controller
             }
         }
 
-        return view('retur.create', compact('penerimaan', 'idpenerimaan', 'detail'));
+        return view('retur.create', compact(
+            'penerimaan',
+            'idpenerimaan',
+            'detail'
+        ));
     }
 
     public function store(Request $request)
@@ -145,12 +182,16 @@ class ReturController extends Controller
         $items = $request->input('items', []);
 
         DB::beginTransaction();
+
         try {
             $kuota = $this->hitungKuotaRetur();
             $validItems = [];
 
             foreach ($items as $item) {
-                $idDetailPenerimaan = (int) ($item['iddetail_penerimaan'] ?? 0);
+                $idDetailPenerimaan = (int) (
+                    $item['iddetail_penerimaan'] ?? 0
+                );
+
                 $jumlah = (int) ($item['jumlah'] ?? 0);
                 $alasan = trim((string) ($item['alasan'] ?? ''));
 
@@ -174,7 +215,11 @@ class ReturController extends Controller
 
                 if ($jumlah > $maksRetur) {
                     DB::rollBack();
-                    return back()->with('error', "Jumlah retur melebihi stok belum terjual (maksimal: {$maksRetur}).");
+
+                    return back()->with(
+                        'error',
+                        "Jumlah retur melebihi stok belum terjual (maksimal: {$maksRetur})."
+                    );
                 }
 
                 $validItems[] = [
@@ -186,27 +231,39 @@ class ReturController extends Controller
 
             if (empty($validItems)) {
                 DB::rollBack();
-                return back()->with('error', 'Masukkan minimal 1 barang dengan jumlah retur lebih dari 0.');
+
+                return back()->with(
+                    'error',
+                    'Masukkan minimal 1 barang dengan jumlah retur lebih dari 0.'
+                );
             }
 
+            // Membuat ID retur baru.
             $idretur = DB::selectOne(
-                "SELECT COALESCE(MAX(idretur), 9000) + 1 AS id FROM retur"
+                "SELECT COALESCE(MAX(idretur), 9000) + 1 AS id
+                 FROM retur"
             )->id;
 
             DB::insert(
-                "INSERT INTO retur (idretur, created_at, idpenerimaan, iduser)
+                "INSERT INTO retur
+                    (idretur, created_at, idpenerimaan, iduser)
                  VALUES (?, NOW(), ?, ?)",
                 [$idretur, $idpenerimaan, session('iduser')]
             );
 
+            // Membuat ID detail retur baru.
             $iddetailRetur = DB::selectOne(
-                "SELECT COALESCE(MAX(iddetail_retur), 10000) AS id FROM detail_retur"
+                "SELECT COALESCE(MAX(iddetail_retur), 10000) AS id
+                 FROM detail_retur"
             )->id;
 
             foreach ($validItems as $v) {
                 $iddetailRetur++;
+
                 DB::insert(
-                    "INSERT INTO detail_retur (iddetail_retur, jumlah, alasan, idretur, iddetail_penerimaan)
+                    "INSERT INTO detail_retur
+                        (iddetail_retur, jumlah, alasan, idretur,
+                         iddetail_penerimaan)
                      VALUES (?, ?, ?, ?, ?)",
                     [
                         $iddetailRetur,
@@ -216,33 +273,50 @@ class ReturController extends Controller
                         $v['iddetail_penerimaan'],
                     ]
                 );
+
+                // INSERT otomatis memicu trigger after_detail_retur_insert.
             }
 
             DB::commit();
-            return redirect('/retur')->with('ok', 'Retur barang berhasil disimpan.');
+
+            return redirect('/retur')
+                ->with('ok', 'Retur barang berhasil disimpan.');
+
         } catch (\Throwable $e) {
             DB::rollBack();
-            return back()->with('error', 'Gagal menyimpan retur: ' . $e->getMessage());
+
+            return back()->with(
+                'error',
+                'Gagal menyimpan retur: ' . $e->getMessage()
+            );
         }
     }
 
     public function show($id)
     {
+        // Mengambil data retur dan username melalui VIEW v_user.
         $retur = DB::selectOne(
-            "SELECT r.*, u.username
+            "SELECT
+                r.*,
+                u.username
              FROM retur r
-             JOIN `user` u ON u.iduser = r.iduser
+             JOIN v_user u ON u.id_user = r.iduser
              WHERE r.idretur = ?",
             [$id]
         );
 
         abort_if(!$retur, 404);
 
+        // Mengambil nama barang melalui VIEW v_barang.
         $detail = DB::select(
-            "SELECT dr.*, b.nama AS nama_barang
+            "SELECT
+                dr.*,
+                b.nama_barang AS nama_barang
              FROM detail_retur dr
-             JOIN detail_penerimaan dpr ON dpr.iddetail_penerimaan = dr.iddetail_penerimaan
-             JOIN barang b ON b.idbarang = dpr.barang_idbarang
+             JOIN detail_penerimaan dpr
+                ON dpr.iddetail_penerimaan = dr.iddetail_penerimaan
+             JOIN v_barang b
+                ON b.id_barang = dpr.barang_idbarang
              WHERE dr.idretur = ?",
             [$id]
         );

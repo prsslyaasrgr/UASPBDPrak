@@ -7,26 +7,35 @@ use Illuminate\Support\Facades\DB;
 
 class PenjualanController extends Controller
 {
+    // Menampilkan daftar penjualan.
     public function index()
     {
         $penjualan = DB::select(
-            "SELECT p.idpenjualan, p.created_at, u.username,
-                    p.subtotal_nilai, p.ppn, p.total_nilai
+            "SELECT
+                p.idpenjualan,
+                p.created_at,
+                u.username,
+                p.subtotal_nilai,
+                p.ppn,
+                p.total_nilai
              FROM penjualan p
-             JOIN `user` u ON u.iduser = p.iduser
+             JOIN v_user u ON u.id_user = p.iduser
              ORDER BY p.idpenjualan DESC"
         );
 
         return view('penjualan.index', compact('penjualan'));
     }
 
+    // Menampilkan form tambah penjualan.
     public function create()
     {
         $margin = DB::selectOne(
-            "SELECT idmargin_penjualan, persen
-             FROM margin_penjualan
-             WHERE status = 1
-             ORDER BY idmargin_penjualan DESC
+            "SELECT
+                id_margin_penjualan AS idmargin_penjualan,
+                persentase_margin AS persen
+             FROM v_margin_penjualan
+             WHERE status_margin = 1
+             ORDER BY id_margin_penjualan DESC
              LIMIT 1"
         );
 
@@ -38,32 +47,38 @@ class PenjualanController extends Controller
         $persen = (float) $margin->persen;
 
         $barang = DB::select(
-            "SELECT b.idbarang,
-                    b.nama,
-                    s.nama_satuan,
-                    COALESCE((
-                        SELECT ks.stok
-                        FROM kartu_stok ks
-                        WHERE ks.idbarang = b.idbarang
-                        ORDER BY ks.idkartu_stok DESC
-                        LIMIT 1
-                    ), 0) AS stok,
-                    ROUND(b.harga * (1 + (? / 100))) AS harga_jual
-             FROM barang b
-             LEFT JOIN satuan s ON s.idsatuan = b.idsatuan
-             WHERE b.status = 1
-             ORDER BY b.nama",
+            "SELECT
+                b.id_barang AS idbarang,
+                b.nama_barang AS nama,
+                s.nama_satuan,
+                COALESCE((
+                    SELECT ks.stok
+                    FROM kartu_stok ks
+                    WHERE ks.idbarang = b.id_barang
+                    ORDER BY ks.idkartu_stok DESC
+                    LIMIT 1
+                ), 0) AS stok,
+                ROUND(b.harga_barang * (1 + (? / 100))) AS harga_jual
+             FROM v_barang b
+             LEFT JOIN v_satuan s
+                ON s.nama_satuan = b.nama_satuan
+             LEFT JOIN barang br
+                ON br.idbarang = b.id_barang
+             WHERE b.status_barang = 1
+             ORDER BY b.nama_barang",
             [$persen]
         );
 
         return view('penjualan.create', compact('barang', 'margin'));
     }
 
+    // Menyimpan transaksi penjualan.
     public function store(Request $request)
     {
         $items = $request->input('items', []);
 
         $adaItem = false;
+
         foreach ($items as $item) {
             if (((int) ($item['jumlah'] ?? 0)) > 0) {
                 $adaItem = true;
@@ -76,10 +91,10 @@ class PenjualanController extends Controller
         }
 
         $margin = DB::selectOne(
-            "SELECT idmargin_penjualan
-             FROM margin_penjualan
-             WHERE status = 1
-             ORDER BY idmargin_penjualan DESC
+            "SELECT id_margin_penjualan AS idmargin_penjualan
+             FROM v_margin_penjualan
+             WHERE status_margin = 1
+             ORDER BY id_margin_penjualan DESC
              LIMIT 1"
         );
 
@@ -89,12 +104,14 @@ class PenjualanController extends Controller
 
         DB::transaction(function () use ($items, $margin) {
             $idpenjualan = DB::selectOne(
-                "SELECT COALESCE(MAX(idpenjualan), 10000) + 1 AS id FROM penjualan"
+                "SELECT COALESCE(MAX(idpenjualan), 10000) + 1 AS id
+                 FROM penjualan"
             )->id;
 
             DB::insert(
                 "INSERT INTO penjualan
-                    (idpenjualan, created_at, subtotal_nilai, ppn, total_nilai, iduser, idmargin_penjualan)
+                    (idpenjualan, created_at, subtotal_nilai, ppn,
+                     total_nilai, iduser, idmargin_penjualan)
                  VALUES (?, NOW(), 0, 0, 0, ?, ?)",
                 [
                     $idpenjualan,
@@ -104,10 +121,11 @@ class PenjualanController extends Controller
             );
 
             $iddetail = DB::selectOne(
-                "SELECT COALESCE(MAX(iddetail_penjualan), 11000) AS id FROM detail_penjualan"
+                "SELECT COALESCE(MAX(iddetail_penjualan), 11000) AS id
+                 FROM detail_penjualan"
             )->id;
 
-            // Menyimpan detail barang; harga dan subtotal dihitung oleh Trigger.
+            // Harga dan subtotal dihitung otomatis oleh trigger.
             foreach ($items as $item) {
                 $jumlah = (int) ($item['jumlah'] ?? 0);
                 $idbarang = (int) ($item['idbarang'] ?? 0);
@@ -117,7 +135,8 @@ class PenjualanController extends Controller
 
                     DB::insert(
                         "INSERT INTO detail_penjualan
-                            (iddetail_penjualan, harga_satuan, jumlah, subtotal, penjualan_idpenjualan, idbarang)
+                            (iddetail_penjualan, harga_satuan, jumlah,
+                             subtotal, penjualan_idpenjualan, idbarang)
                          VALUES (?, 0, ?, 0, ?, ?)",
                         [
                             $iddetail,
@@ -134,13 +153,19 @@ class PenjualanController extends Controller
             ->with('ok', 'Penjualan berhasil disimpan.');
     }
 
+    // Menampilkan detail penjualan.
     public function show($id)
     {
         $penjualan = DB::selectOne(
-            "SELECT p.*, u.username, m.persen AS persen_margin
+            "SELECT
+                p.*,
+                u.username,
+                m.persentase_margin AS persen_margin
              FROM penjualan p
-             JOIN `user` u ON u.iduser = p.iduser
-             JOIN margin_penjualan m ON m.idmargin_penjualan = p.idmargin_penjualan
+             JOIN v_user u
+                ON u.id_user = p.iduser
+             JOIN v_margin_penjualan m
+                ON m.id_margin_penjualan = p.idmargin_penjualan
              WHERE p.idpenjualan = ?",
             [$id]
         );
@@ -148,17 +173,19 @@ class PenjualanController extends Controller
         abort_if(!$penjualan, 404);
 
         $detail = DB::select(
-            "SELECT dp.*,
-                    b.nama AS nama_barang,
-                    COALESCE((
-                        SELECT ks.stok
-                        FROM kartu_stok ks
-                        WHERE ks.idbarang = dp.idbarang
-                        ORDER BY ks.idkartu_stok DESC
-                        LIMIT 1
-                    ), 0) AS stok_sekarang
+            "SELECT
+                dp.*,
+                b.nama_barang AS nama_barang,
+                COALESCE((
+                    SELECT ks.stok
+                    FROM kartu_stok ks
+                    WHERE ks.idbarang = dp.idbarang
+                    ORDER BY ks.idkartu_stok DESC
+                    LIMIT 1
+                ), 0) AS stok_sekarang
              FROM detail_penjualan dp
-             JOIN barang b ON b.idbarang = dp.idbarang
+             JOIN v_barang b
+                ON b.id_barang = dp.idbarang
              WHERE dp.penjualan_idpenjualan = ?",
             [$id]
         );

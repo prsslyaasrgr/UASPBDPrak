@@ -7,19 +7,18 @@ use Illuminate\Support\Facades\DB;
 
 class MarginPenjualanController extends Controller
 {
-    // Menampilkan daftar margin dan user yang mengelolanya.
+    // Menampilkan daftar margin melalui VIEW v_margin_penjualan.
     public function index()
     {
         $margin = DB::select(
             "SELECT
-                m.idmargin_penjualan AS id_margin_penjualan,
-                m.persen AS persen_margin,
-                m.status AS status_margin,
-                u.username AS username_user,
-                m.updated_at AS tanggal_update
-             FROM margin_penjualan m
-             LEFT JOIN `user` u ON m.iduser = u.iduser
-             ORDER BY m.idmargin_penjualan"
+                id_margin_penjualan,
+                persentase_margin AS persen_margin,
+                status_margin,
+                nama_pengguna AS username_user,
+                waktu_update AS tanggal_update
+             FROM v_margin_penjualan
+             ORDER BY id_margin_penjualan"
         );
 
         return view('margin.index', compact('margin'));
@@ -53,7 +52,7 @@ class MarginPenjualanController extends Controller
         }
     }
 
-    // Mengubah persentase margin dan mencatat user yang sedang login.
+    // Mengubah persentase margin.
     public function update(Request $request, $id)
     {
         $request->validate([
@@ -79,7 +78,9 @@ class MarginPenjualanController extends Controller
     public function aktifkan($id)
     {
         DB::transaction(function () use ($id) {
-            DB::update('UPDATE margin_penjualan SET status = 0');
+            DB::update(
+                'UPDATE margin_penjualan SET status = 0'
+            );
 
             DB::update(
                 'UPDATE margin_penjualan
@@ -93,7 +94,7 @@ class MarginPenjualanController extends Controller
             ->with('success', 'Margin berhasil diaktifkan');
     }
 
-    // Menghapus margin jika belum digunakan dalam transaksi penjualan.
+    // Menghapus margin.
     public function destroy($id)
     {
         try {
